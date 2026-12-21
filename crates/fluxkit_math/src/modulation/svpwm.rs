@@ -7,7 +7,7 @@
 
 use super::{PhaseDuty, centered_duty};
 use crate::frame::{Abc, AlphaBeta};
-use crate::scalar::{SQRT_3_OVER_2, clamp};
+use crate::scalar::SQRT_3_OVER_2;
 use crate::units::Duty;
 use crate::util::is_finite2;
 
@@ -25,6 +25,22 @@ pub struct SvpwmResult {
     pub modulation_index: f32,
 }
 
+#[inline(always)]
+fn fmax_finite(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+#[inline(always)]
+fn fmin_finite(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+fn clamp_unit_finite(x: f32) -> f32 {
+    let t = if x < 0.0 { 0.0 } else { x };
+    if t > 1.0 { 1.0 } else { t }
+}
+
 /// Computes linear SVPWM duties from a stationary-frame voltage request.
 #[inline]
 pub fn svpwm(v_ab: AlphaBeta<f32>, vbus: f32) -> SvpwmResult {
@@ -37,35 +53,34 @@ pub fn svpwm(v_ab: AlphaBeta<f32>, vbus: f32) -> SvpwmResult {
     }
 
     let va = v_ab.alpha;
-    let vb = -0.5 * v_ab.alpha + SQRT_3_OVER_2 * v_ab.beta;
-    let vc = -0.5 * v_ab.alpha - SQRT_3_OVER_2 * v_ab.beta;
+    let half_neg_alpha = -0.5 * v_ab.alpha;
+    let sqrt3_over_2_beta = SQRT_3_OVER_2 * v_ab.beta;
+    let vb = half_neg_alpha + sqrt3_over_2_beta;
+    let vc = half_neg_alpha - sqrt3_over_2_beta;
 
-    let vmax = va.max(vb.max(vc));
-    let vmin = va.min(vb.min(vc));
+    let vmax = fmax_finite(va, fmax_finite(vb, vc));
+    let vmin = fmin_finite(va, fmin_finite(vb, vc));
     let requested_span = vmax - vmin;
     let modulation_index = requested_span / vbus;
-
-    let scale = if requested_span > vbus {
-        vbus / requested_span
-    } else {
-        1.0
-    };
-    let saturated = scale < 1.0;
-
-    let va = va * scale;
-    let vb = vb * scale;
-    let vc = vc * scale;
-
-    let vmax = va.max(vb.max(vc));
-    let vmin = va.min(vb.min(vc));
-    let vcom = 0.5 * (vmax + vmin);
     let inv_vbus = 1.0 / vbus;
+
+    let (va, vb, vc, vcom, saturated) = if requested_span > vbus {
+        let scale = vbus / requested_span;
+        let va = va * scale;
+        let vb = vb * scale;
+        let vc = vc * scale;
+        let vmax = fmax_finite(va, fmax_finite(vb, vc));
+        let vmin = fmin_finite(va, fmin_finite(vb, vc));
+        (va, vb, vc, 0.5 * (vmax + vmin), true)
+    } else {
+        (va, vb, vc, 0.5 * (vmax + vmin), false)
+    };
 
     SvpwmResult {
         duty: Abc::new(
-            Duty::new(clamp(0.5 + (va - vcom) * inv_vbus, 0.0, 1.0)),
-            Duty::new(clamp(0.5 + (vb - vcom) * inv_vbus, 0.0, 1.0)),
-            Duty::new(clamp(0.5 + (vc - vcom) * inv_vbus, 0.0, 1.0)),
+            Duty::new(clamp_unit_finite(0.5 + (va - vcom) * inv_vbus)),
+            Duty::new(clamp_unit_finite(0.5 + (vb - vcom) * inv_vbus)),
+            Duty::new(clamp_unit_finite(0.5 + (vc - vcom) * inv_vbus)),
         ),
         saturated,
         modulation_index,
