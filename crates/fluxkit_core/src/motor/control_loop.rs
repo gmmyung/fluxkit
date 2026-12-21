@@ -4,7 +4,7 @@ use super::*;
 struct CurrentControlFrame {
     estimated_idq_f32: fluxkit_math::frame::Dq<f32>,
     measured_idq: fluxkit_math::frame::Dq<Amps>,
-    electrical_angle: f32,
+    electrical_sin_cos: (f32, f32),
     bus_voltage: Volts,
     winding_temperature_c: f32,
     mechanical_velocity: RadPerSec,
@@ -55,9 +55,10 @@ where
 
         self.last_rotor = Some(input.rotor);
         let electrical_angle = self.electrical_angle_from_mechanical(input.rotor.mechanical_angle);
+        let electrical_sin_cos = sin_cos_wrapped(electrical_angle.get());
         let phase_currents = input.phase_currents.map(|current| current.get());
         let measured_alpha_beta = clarke(phase_currents);
-        let measured_idq_f32 = park(measured_alpha_beta, electrical_angle.get());
+        let measured_idq_f32 = park_with_sin_cos(measured_alpha_beta, electrical_sin_cos);
         let measured_idq = measured_idq_f32.map(Amps::new);
         self.status.last_measured_idq = measured_idq;
 
@@ -97,7 +98,7 @@ where
             | ControlMode::Position => self.run_current_control(CurrentControlFrame {
                 estimated_idq_f32,
                 measured_idq,
-                electrical_angle: electrical_angle.get(),
+                electrical_sin_cos,
                 bus_voltage: input.bus_voltage,
                 winding_temperature_c: input.winding_temperature_c,
                 mechanical_velocity: input.rotor.mechanical_velocity,
@@ -106,7 +107,7 @@ where
             }),
             ControlMode::OpenLoopVoltage => self.run_open_loop_voltage(
                 measured_idq,
-                electrical_angle.get(),
+                electrical_sin_cos,
                 input.bus_voltage,
                 voltage_limit,
             ),
@@ -204,7 +205,7 @@ where
         self.finalize_voltage_output(
             fluxkit_math::frame::Dq::new(vd, vq),
             frame.measured_idq,
-            frame.electrical_angle,
+            frame.electrical_sin_cos,
             frame.bus_voltage,
             frame.voltage_limit,
         )
@@ -213,14 +214,14 @@ where
     fn run_open_loop_voltage(
         &mut self,
         measured_idq: fluxkit_math::frame::Dq<Amps>,
-        electrical_angle: f32,
+        electrical_sin_cos: (f32, f32),
         bus_voltage: Volts,
         voltage_limit: f32,
     ) -> ControlOutput {
         self.finalize_voltage_output(
             self.open_loop_voltage_target.map(|voltage| voltage.get()),
             measured_idq,
-            electrical_angle,
+            electrical_sin_cos,
             bus_voltage,
             voltage_limit,
         )
@@ -230,7 +231,7 @@ where
         &mut self,
         requested_vdq: fluxkit_math::frame::Dq<f32>,
         measured_idq: fluxkit_math::frame::Dq<Amps>,
-        electrical_angle: f32,
+        electrical_sin_cos: (f32, f32),
         bus_voltage: Volts,
         voltage_limit: f32,
     ) -> ControlOutput {
@@ -243,7 +244,7 @@ where
         let limited_vdq = limit_norm_dq(requested_vdq, voltage_limit);
         let controller_saturated = limited_vdq != requested_vdq;
         self.status.last_voltage_utilization = voltage_utilization(requested_vdq, voltage_limit);
-        let voltage_alpha_beta = inverse_park(limited_vdq, electrical_angle);
+        let voltage_alpha_beta = inverse_park_with_sin_cos(limited_vdq, electrical_sin_cos);
         let modulation = self.modulator.modulate(voltage_alpha_beta, bus_voltage);
 
         let phase_duty = self.clamp_phase_duty(modulation.duty);

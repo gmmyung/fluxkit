@@ -6,8 +6,9 @@ use fluxkit_math::angle::{
 };
 use fluxkit_math::{
     ContinuousMechanicalAngle, Modulator, PiConfig, PiController, Svpwm, clamp, clarke,
-    inverse_park, limit_norm_dq, park,
+    inverse_park_with_sin_cos, limit_norm_dq, park_with_sin_cos,
     scalar::sqrt,
+    trig::sin_cos_wrapped,
     units::{Amps, NewtonMeters, RadPerSec, Volts},
 };
 
