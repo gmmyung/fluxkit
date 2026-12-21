@@ -33,24 +33,36 @@ pub fn inverse_clarke(ab: AlphaBeta<f32>) -> Abc<f32> {
     }
 }
 
-/// Applies the Park transform using electrical angle `theta_elec`.
+/// Applies the Park transform using precomputed `(sin(theta), cos(theta))`.
 #[inline]
-pub fn park(ab: AlphaBeta<f32>, theta_elec: f32) -> Dq<f32> {
-    let (s, c) = sin_cos(theta_elec);
+pub fn park_with_sin_cos(ab: AlphaBeta<f32>, sin_cos: (f32, f32)) -> Dq<f32> {
+    let (s, c) = sin_cos;
     Dq {
         d: ab.alpha * c + ab.beta * s,
         q: -ab.alpha * s + ab.beta * c,
     }
 }
 
-/// Applies the inverse Park transform using electrical angle `theta_elec`.
+/// Applies the Park transform using electrical angle `theta_elec`.
 #[inline]
-pub fn inverse_park(dq: Dq<f32>, theta_elec: f32) -> AlphaBeta<f32> {
-    let (s, c) = sin_cos(theta_elec);
+pub fn park(ab: AlphaBeta<f32>, theta_elec: f32) -> Dq<f32> {
+    park_with_sin_cos(ab, sin_cos(theta_elec))
+}
+
+/// Applies the inverse Park transform using precomputed `(sin(theta), cos(theta))`.
+#[inline]
+pub fn inverse_park_with_sin_cos(dq: Dq<f32>, sin_cos: (f32, f32)) -> AlphaBeta<f32> {
+    let (s, c) = sin_cos;
     AlphaBeta {
         alpha: dq.d * c - dq.q * s,
         beta: dq.d * s + dq.q * c,
     }
+}
+
+/// Applies the inverse Park transform using electrical angle `theta_elec`.
+#[inline]
+pub fn inverse_park(dq: Dq<f32>, theta_elec: f32) -> AlphaBeta<f32> {
+    inverse_park_with_sin_cos(dq, sin_cos(theta_elec))
 }
 
 #[cfg(test)]

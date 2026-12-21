@@ -33,7 +33,9 @@ pub use modulation::{
 };
 pub use ramp::SlewRateLimiter;
 pub use saturation::{clamp, clamp_abs, limit_norm_ab, limit_norm_dq};
-pub use transforms::{clarke, inverse_clarke, inverse_park, park};
+pub use transforms::{
+    clarke, inverse_clarke, inverse_park, inverse_park_with_sin_cos, park, park_with_sin_cos,
+};
 pub use units::{
     Amps, Celsius, Duty, Henries, Hertz, NewtonMeters, Ohms, RadPerSec, Radians, Seconds, Volts,
     Webers,

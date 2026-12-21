@@ -13,9 +13,10 @@ use fluxkit_math::angle::{
 use fluxkit_math::{
     ContinuousMechanicalAngle, ElectricalAngle, clamp, clarke,
     frame::{Abc, AlphaBeta, Dq},
-    inverse_clarke, inverse_park,
+    inverse_clarke, inverse_park_with_sin_cos,
     modulation::PhaseDuty,
-    park,
+    park_with_sin_cos,
+    trig::sin_cos_wrapped,
     units::{Amps, NewtonMeters, RadPerSec, Volts},
 };
 
@@ -238,7 +239,7 @@ impl PmsmModel {
         load_torque: f32,
     ) -> PlantDerivative {
         let theta_e = self.electrical_angle_from_theta(state.theta_mech);
-        let applied_vdq = park(applied_alpha_beta, theta_e);
+        let applied_vdq = park_with_sin_cos(applied_alpha_beta, sin_cos_wrapped(theta_e));
         self.derivatives_from_dq(state, applied_vdq, load_torque)
     }
 
@@ -295,11 +296,14 @@ impl PmsmModel {
         phase_duty: Option<PhaseDuty>,
     ) -> PmsmSnapshot {
         let electrical_angle = self.electrical_angle();
+        let electrical_sin_cos = sin_cos_wrapped(electrical_angle.get());
         let applied_alpha_beta =
-            inverse_park(applied_vdq.map(|v| v.get()), electrical_angle.get()).map(Volts::new);
+            inverse_park_with_sin_cos(applied_vdq.map(|v| v.get()), electrical_sin_cos)
+                .map(Volts::new);
         let phase_voltage = inverse_clarke(applied_alpha_beta.map(|v| v.get())).map(Volts::new);
         self.snapshot_common(
             electrical_angle,
+            electrical_sin_cos,
             applied_alpha_beta,
             applied_vdq,
             phase_voltage,
@@ -313,11 +317,14 @@ impl PmsmModel {
         phase_duty: Option<PhaseDuty>,
     ) -> PmsmSnapshot {
         let electrical_angle = self.electrical_angle();
+        let electrical_sin_cos = sin_cos_wrapped(electrical_angle.get());
         let applied_vdq =
-            park(applied_alpha_beta.map(|v| v.get()), electrical_angle.get()).map(Volts::new);
+            park_with_sin_cos(applied_alpha_beta.map(|v| v.get()), electrical_sin_cos)
+                .map(Volts::new);
         let phase_voltage = inverse_clarke(applied_alpha_beta.map(|v| v.get())).map(Volts::new);
         self.snapshot_common(
             electrical_angle,
+            electrical_sin_cos,
             applied_alpha_beta,
             applied_vdq,
             phase_voltage,
@@ -328,15 +335,14 @@ impl PmsmModel {
     fn snapshot_common(
         &self,
         electrical_angle: ElectricalAngle,
+        electrical_sin_cos: (f32, f32),
         applied_alpha_beta: AlphaBeta<Volts>,
         applied_vdq: Dq<Volts>,
         phase_voltage: Abc<Volts>,
         phase_duty: Option<PhaseDuty>,
     ) -> PmsmSnapshot {
-        let current_alpha_beta = inverse_park(
-            self.state.current_dq.map(|i| i.get()),
-            electrical_angle.get(),
-        );
+        let current_alpha_beta =
+            inverse_park_with_sin_cos(self.state.current_dq.map(|i| i.get()), electrical_sin_cos);
         let phase_currents = inverse_clarke(current_alpha_beta).map(Amps::new);
 
         PmsmSnapshot {
