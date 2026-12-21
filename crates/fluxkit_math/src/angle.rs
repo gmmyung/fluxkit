@@ -184,9 +184,19 @@ impl From<ContinuousMechanicalAngle> for MechanicalAngle {
     }
 }
 
-/// Wraps an angle into the canonical interval `[-pi, pi)`.
-#[inline]
-pub fn wrap(x: f32) -> f32 {
+/// Reciprocal of `TAU` (`1 / (2 * pi)`), exact `f32` bit pattern.
+const INV_TAU: f32 = f32::from_bits(0x3e22_f983);
+/// Exact 10-bit high part of `TAU` (`6.28125_f32`) for Cody-Waite range reduction.
+const TAU_HI: f32 = f32::from_bits(0x40c9_0000);
+/// Exact low part of `TAU` (`TAU - TAU_HI`), so `TAU_HI + TAU_LO == TAU` with zero residual.
+const TAU_LO: f32 = f32::from_bits(0x3afd_b000);
+/// Upper magnitude bound for the Cody-Waite fast path (`|k| <= 1591`, keeping `k * TAU_HI`
+/// and `k * TAU_LO` exact in `f32`).
+const WRAP_FAST_LIMIT: f32 = 10_000.0;
+
+#[cold]
+#[inline(never)]
+fn wrap_slow(x: f32) -> f32 {
     let mut y = x % TAU;
     if y >= PI {
         y -= TAU;
@@ -195,6 +205,33 @@ pub fn wrap(x: f32) -> f32 {
         y += TAU;
     }
     y
+}
+
+/// Wraps an angle into the canonical interval `[-pi, pi)`.
+#[inline]
+pub fn wrap(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax < PI {
+        return x;
+    }
+    if ax < WRAP_FAST_LIMIT {
+        let k = ((x * INV_TAU) as i32) as f32;
+        let mut r = (x - k * TAU_HI) - k * TAU_LO;
+        if r >= TAU {
+            r -= TAU;
+        }
+        if r <= -TAU {
+            r += TAU;
+        }
+        if r >= PI {
+            r -= TAU;
+        }
+        if r < -PI {
+            r += TAU;
+        }
+        return r;
+    }
+    wrap_slow(x)
 }
 
 /// Returns the shortest signed delta from `from` to `to` in `[-pi, pi)`.
@@ -279,6 +316,70 @@ mod tests {
         approx_eq(wrap(3.5 * PI), -0.5 * PI);
         approx_eq(wrap(-3.5 * PI), 0.5 * PI);
         approx_eq(wrap(2.25 * TAU), 0.25 * TAU);
+    }
+
+    #[test]
+    fn wrap_fast_path_matches_rem_reference_exactly() {
+        fn wrap_ref(x: f32) -> f32 {
+            let mut y = x % TAU;
+            if y >= PI {
+                y -= TAU;
+            }
+            if y < -PI {
+                y += TAU;
+            }
+            y
+        }
+
+        let specials = [
+            0.0_f32,
+            -0.0,
+            PI,
+            -PI,
+            f32::from_bits(PI.to_bits() - 1),
+            f32::from_bits(PI.to_bits() + 1),
+            -f32::from_bits(PI.to_bits() - 1),
+            -f32::from_bits(PI.to_bits() + 1),
+            TAU,
+            -TAU,
+            2.0 * TAU,
+            -2.0 * TAU,
+            100.0 * TAU,
+            -100.0 * TAU,
+            9_999.9,
+            -9_999.9,
+            10_000.0,
+            -10_000.0,
+            100_000.5,
+            -100_000.5,
+        ];
+        for x in specials {
+            let got = wrap(x);
+            let expected = wrap_ref(x);
+            assert!(
+                got == expected && (got == 0.0 || got.to_bits() == expected.to_bits()),
+                "mismatch at {x}: got {got} ({:#010x}) != expected {expected} ({:#010x})",
+                got.to_bits(),
+                expected.to_bits()
+            );
+        }
+
+        assert!(wrap(f32::NAN).is_nan());
+        assert!(wrap(f32::INFINITY).is_nan());
+        assert!(wrap(f32::NEG_INFINITY).is_nan());
+
+        // Dense sweep across the Cody-Waite fast-path domain.
+        for i in -50_000_i32..=50_000 {
+            let x = (i as f32) * 0.199_97;
+            let got = wrap(x);
+            let expected = wrap_ref(x);
+            assert!(
+                got == expected && (got == 0.0 || got.to_bits() == expected.to_bits()),
+                "mismatch at {x}: got {got} ({:#010x}) != expected {expected} ({:#010x})",
+                got.to_bits(),
+                expected.to_bits()
+            );
+        }
     }
 
     #[test]
